@@ -1,6 +1,6 @@
 const express = require('express')
 const cors = require('cors')
-const { MongoClient, ServerApiVersion } = require('mongodb');
+const { MongoClient, ServerApiVersion, ObjectId } = require('mongodb');
 require('dotenv').config()
 const app = express()
 const port = process.env.PORT || 3000
@@ -50,7 +50,17 @@ async function run() {
     // create a parcel
     app.post('/parcels', async (req, res) => {
       const parcel = req.body;
+      // add creation date
+      parcel.createdAt = new Date();
       const result = await parcelsCol.insertOne(parcel);
+      res.send(result);
+    })
+
+    // delete a parcel
+    app.delete('/parcels/:id', async(req, res) => {
+      const id = req.params.id;
+      const query = { _id: new ObjectId(id) };
+      const result = await parcelsCol.deleteOne(query);
       res.send(result);
     })
 
