@@ -47,6 +47,14 @@ async function run() {
       res.send(allValues);
     })
 
+    // single parcel data
+    app.get('/parcels/:id', async(req, res) => {
+      const id = req.params.id;
+      const query = { _id: new ObjectId(id) };
+      const result = await parcelsCol.findOne(query);
+      res.send(result);
+    });
+
     // create a parcel
     app.post('/parcels', async (req, res) => {
       const parcel = req.body;
