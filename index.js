@@ -2,12 +2,27 @@ const express = require('express')
 const cors = require('cors')
 const { MongoClient, ServerApiVersion, ObjectId } = require('mongodb');
 require('dotenv').config()
+const crypto = require('crypto');
+
 const app = express()
 const port = process.env.PORT || 3000
 
 // middlewares
 app.use(express.json());
 app.use(cors());
+
+
+function generateTrackingId() {
+  const prefix = "ZAP";
+  const year = new Date().getFullYear();
+
+  const randomPart = crypto
+    .randomBytes(4)        // 4 bytes = 8 hex characters
+    .toString("hex")
+    .toUpperCase();
+
+  return `${prefix}-${year}-${randomPart}`;
+}
 
 // setup payment using stripe
 const stripe = require('stripe')(process.env.STRIPE_SECRET);
@@ -36,6 +51,7 @@ async function run() {
     // database define
     const db = client.db('zap_shift_db');
     const parcelsCol = db.collection('parcels');
+    const paymentCol = db.collection('payments');
 
     // handle stripe apis
     app.post('/create-checkout-session', async (req, res) => {
@@ -58,33 +74,57 @@ async function run() {
         customer_email: paymentInfo.senderEmail,
         mode: 'payment',
         metadata: { // product metadata
-          parcelId: paymentInfo.parcelId
+          parcelId: paymentInfo.parcelId,
+          parcelName: paymentInfo.parcelName
         },
         success_url: `${process.env.SITE_DOMAIN}/dashboard/payment-success?session_id={CHECKOUT_SESSION_ID}`,
         cancel_url: `${process.env.SITE_DOMAIN}/dashboard/payment-cancelled`,
       });
       // console.log(session);
-      res.send({url: session.url});
+      res.send({ url: session.url });
     });
 
     // verify success payment
-    app.patch('/payment-success', async(req, res) => {
+    app.patch('/payment-success', async (req, res) => {
       const session_id = req.query.session_id; // getting session id from query
       // console.log(session_id);
       const session = await stripe.checkout.sessions.retrieve(session_id); // retriving data from stripe
       // console.log(session);
-      if(session.payment_status === 'paid'){ // if paymentstatus paid
+
+      // create payment info to add on db
+      const payment = {
+        amount: session.amount_total / 100,
+        currency: session.currency,
+        customerEmail: session.customer_email,
+        parcelId: session.metadata.parcelId,
+        parcelName: session.metadata.parcelName,
+        transactionId: session.payment_intent,
+        paymentStatus: session.payment_status,
+        paidAt: new Date()
+      };
+
+      if (session.payment_status === 'paid') { // if paymentstatus paid
         const id = session.metadata.parcelId;
+        const trackingId = generateTrackingId();
         const query = { _id: new ObjectId(id) };
         const update = {
           $set: {
-            paymentStatus: 'paid'
+            paymentStatus: 'paid',
+            trackingId: trackingId
           }
         }
-        const result = await parcelsCol.updateOne(query, update);
-        return res.send({success: true, result});
+        const updateResult = await parcelsCol.updateOne(query, update);
+        // return res.send({success: true, result});
+
+        const addPaymentResult = await paymentCol.insertOne(payment); // add payment info to db
+        return res.send({
+          success: true,
+          modifiedParcel: updateResult,
+          paymentInfo: addPaymentResult,
+          trackingId: trackingId
+        });
       }
-      res.send({success: false});
+      res.send({ success: false });
     })
 
     // Parcels
