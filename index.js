@@ -9,6 +9,9 @@ const port = process.env.PORT || 3000
 app.use(express.json());
 app.use(cors());
 
+// setup payment using stripe
+const stripe = require('stripe')(process.env.STRIPE_SECRET);
+
 // db setup
 const uri = `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASSWORD}@cluster0.oguoxou.mongodb.net/?appName=Cluster0`;
 
@@ -34,12 +37,62 @@ async function run() {
     const db = client.db('zap_shift_db');
     const parcelsCol = db.collection('parcels');
 
+    // handle stripe apis
+    app.post('/create-checkout-session', async (req, res) => {
+      const paymentInfo = req.body;
+      // console.log(paymentInfo)
+      const amount = parseInt(paymentInfo.cost) * 100; // converting into cents
+      const session = await stripe.checkout.sessions.create({
+        line_items: [
+          {
+            price_data: {
+              currency: 'USD',
+              unit_amount: amount, // in cents
+              product_data: {
+                name: paymentInfo.parcelName
+              }
+            },
+            quantity: 1,
+          },
+        ],
+        customer_email: paymentInfo.senderEmail,
+        mode: 'payment',
+        metadata: { // product metadata
+          parcelId: paymentInfo.parcelId
+        },
+        success_url: `${process.env.SITE_DOMAIN}/dashboard/payment-success?session_id={CHECKOUT_SESSION_ID}`,
+        cancel_url: `${process.env.SITE_DOMAIN}/dashboard/payment-cancelled`,
+      });
+      // console.log(session);
+      res.send({url: session.url});
+    });
+
+    // verify success payment
+    app.patch('/payment-success', async(req, res) => {
+      const session_id = req.query.session_id; // getting session id from query
+      // console.log(session_id);
+      const session = await stripe.checkout.sessions.retrieve(session_id); // retriving data from stripe
+      // console.log(session);
+      if(session.payment_status === 'paid'){ // if paymentstatus paid
+        const id = session.metadata.parcelId;
+        const query = { _id: new ObjectId(id) };
+        const update = {
+          $set: {
+            paymentStatus: 'paid'
+          }
+        }
+        const result = await parcelsCol.updateOne(query, update);
+        return res.send({success: true, result});
+      }
+      res.send({success: false});
+    })
+
     // Parcels
     // get parcels
     app.get('/parcels', async (req, res) => {
       const { email } = req.query;
       const query = {};
-      if(email){
+      if (email) {
         query.senderEmail = email;
       }
       const cursor = parcelsCol.find(query);
@@ -48,7 +101,7 @@ async function run() {
     })
 
     // single parcel data
-    app.get('/parcels/:id', async(req, res) => {
+    app.get('/parcels/:id', async (req, res) => {
       const id = req.params.id;
       const query = { _id: new ObjectId(id) };
       const result = await parcelsCol.findOne(query);
@@ -65,7 +118,7 @@ async function run() {
     })
 
     // delete a parcel
-    app.delete('/parcels/:id', async(req, res) => {
+    app.delete('/parcels/:id', async (req, res) => {
       const id = req.params.id;
       const query = { _id: new ObjectId(id) };
       const result = await parcelsCol.deleteOne(query);
