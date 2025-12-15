@@ -52,6 +52,24 @@ async function run() {
     const db = client.db('zap_shift_db');
     const parcelsCol = db.collection('parcels');
     const paymentCol = db.collection('payments');
+    const usersCol = db.collection('users');
+
+    // users realted API
+    app.post('/users', async(req, res) => {
+      const user = req.body;
+
+      // check if user already exist
+      const isExist = await usersCol.findOne({email: user.email});
+      if(isExist){
+        return res.send({message: 'user already exist'});
+      }
+
+      user.role = 'user'; // default role is user
+      user.createdAt = new Date();
+      
+      const result = await usersCol.insertOne(user);
+      res.send(result);
+    })
 
     // handle stripe apis
     app.post('/create-checkout-session', async (req, res) => {
@@ -84,6 +102,7 @@ async function run() {
       res.send({ url: session.url });
     });
 
+
     // verify success payment
     app.patch('/payment-success', async (req, res) => {
       const session_id = req.query.session_id; // getting session id from query
@@ -91,21 +110,27 @@ async function run() {
       const session = await stripe.checkout.sessions.retrieve(session_id); // retriving data from stripe
       // console.log(session);
 
-      // create payment info to add on db
-      const payment = {
-        amount: session.amount_total / 100,
-        currency: session.currency,
-        customerEmail: session.customer_email,
-        parcelId: session.metadata.parcelId,
-        parcelName: session.metadata.parcelName,
-        transactionId: session.payment_intent,
-        paymentStatus: session.payment_status,
-        paidAt: new Date()
-      };
-
       if (session.payment_status === 'paid') { // if paymentstatus paid
-        const id = session.metadata.parcelId;
+        // create payment info to add on db
         const trackingId = generateTrackingId();
+        const payment = {
+          amount: session.amount_total / 100,
+          currency: session.currency,
+          customerEmail: session.customer_email,
+          parcelId: session.metadata.parcelId,
+          parcelName: session.metadata.parcelName,
+          transactionId: session.payment_intent,
+          paymentStatus: session.payment_status,
+          paidAt: new Date(),
+          trackingId: trackingId
+        };
+
+        // check if payment is already added
+        const exisitingPayment = await paymentCol.findOne({ transactionId: session.payment_intent });
+        if (exisitingPayment) {
+          return res.send({ message: 'Payment already added', trackingId: exisitingPayment.trackingId, transactionId: exisitingPayment.transactionId });
+        }
+        const id = session.metadata.parcelId;
         const query = { _id: new ObjectId(id) };
         const update = {
           $set: {
@@ -126,6 +151,19 @@ async function run() {
       }
       res.send({ success: false });
     })
+
+    // get payments
+    app.get('/payments', async(req, res) => {
+      const email = req.query.email;
+      const query = {};
+      if(email){
+        query.customerEmail = email;
+      }
+      const cursor = paymentCol.find(query);
+      const allValues = await cursor.toArray();
+      res.send(allValues);
+    });
+
 
     // Parcels
     // get parcels
