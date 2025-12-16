@@ -232,6 +232,33 @@ async function run() {
       res.send(result);
     });
 
+    // update rider status
+    app.patch('/riders/:id', async(req, res) => {
+      const { id } = req.params;
+      const updatedInfo = req.body;
+      const query = { _id: new ObjectId(id) };
+      const updates = {
+        $set: {
+          status: updatedInfo.status
+        }
+      }
+      const result = await ridersCol.updateOne(query, updates);
+      const finalResult = {};
+      finalResult.riderStatus = result;
+
+      // update rider role from user to rider
+      if(updatedInfo.status === 'active'){
+        const updates = {
+          $set: {
+            role: 'rider'
+          }
+        };
+        const roleResult = await usersCol.updateOne({email: updatedInfo.email}, updates);
+        finalResult.roleResult = roleResult;
+      }
+      res.send(finalResult);
+    });
+
     app.listen(port, () => {
       console.log(`zap shift server is running on port ${port}`)
     })
