@@ -53,6 +53,7 @@ async function run() {
     const parcelsCol = db.collection('parcels');
     const paymentCol = db.collection('payments');
     const usersCol = db.collection('users');
+    const ridersCol = db.collection('riders');
 
     // users realted API
     app.post('/users', async(req, res) => {
@@ -202,6 +203,34 @@ async function run() {
       const result = await parcelsCol.deleteOne(query);
       res.send(result);
     })
+
+    // rider related api
+    // get rider
+    app.get('/riders', async(req, res) => {
+      const status = req.query.status;
+      const query = {};
+      if(status){
+        query.status = status
+      }
+      const cursor = ridersCol.find(query);
+      const allValues = await cursor.toArray();
+      res.send(allValues);
+    });
+
+    app.get('/riders/:id', async(req, res) => {
+      const { id } = req.params;
+      const query = { _id: new ObjectId(id) };
+      const result = await ridersCol.findOne(query);
+      res.send(result);
+    })
+
+    // create a rider
+    app.post('/riders', async(req, res) => {
+      const rider = req.body;
+      rider.status = 'pending';
+      const result = await ridersCol.insertOne(rider);
+      res.send(result);
+    });
 
     app.listen(port, () => {
       console.log(`zap shift server is running on port ${port}`)
